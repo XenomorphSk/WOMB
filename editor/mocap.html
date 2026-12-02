@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WOMB — Mocap por vídeo</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='26' fill='%23e4577c'/><circle cx='36' cy='34' r='9' fill='%230d0811'/></svg>">
+  <link rel="stylesheet" href="/editor/style.css">
+  <link rel="stylesheet" href="/editor/mocap.css">
+  <script type="importmap">
+  { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/", "womb": "/engine/womb.js", "womb/": "/engine/" } }
+  </script>
+</head>
+<body class="mocap">
+  <header class="top">
+    <div class="brand"><span class="orb"></span><b>WOMB</b><small>mocap por vídeo</small></div>
+    <a id="backLink" class="mini" href="/">← editor</a>
+    <span id="projName" class="muted"></span>
+    <div class="spacer"></div>
+    <span id="status" class="muted"></span>
+  </header>
+  <main class="mc">
+    <aside class="left">
+      <section>
+        <h3>1 · Vídeo</h3>
+        <select id="videoSelect"><option value="">— escolha um vídeo do projeto —</option></select>
+        <div class="row wrap">
+          <button id="uploadVid" class="mini">⬆ enviar vídeo</button>
+          <button id="recBtn" class="mini">⏺ gravar webcam</button>
+          <button id="liveBtn" class="mini" title="Controle o personagem ao vivo pela webcam">🎭 ao vivo</button>
+        </div>
+        <input id="vidFile" type="file" accept="video/*" hidden>
+        <p class="tip">Dicas: corpo inteiro no quadro, câmera parada, boa luz, roupa contrastando com o fundo. 1 pessoa.</p>
+      </section>
+      <section>
+        <h3>2 · Captura</h3>
+        <label>Modelo de pose <select id="optModel"><option value="lite">lite (rápido)</option><option value="full" selected>full</option><option value="heavy">heavy (melhor)</option></select></label>
+        <label>Quadros/s <input id="optFps" type="number" value="30" min="10" max="60"></label>
+        <div class="row"><label>Início (s) <input id="optStart" type="number" value="0" step="0.1" min="0"></label><label>Fim (s) <input id="optEnd" type="number" value="" step="0.1" placeholder="fim"></label></div>
+        <button id="analyzeBtn" class="accent" disabled>🔬 Analisar vídeo</button>
+        <div class="progress"><div id="prog"></div></div>
+      </section>
+      <section>
+        <h3>3 · Animação</h3>
+        <label>Nome <input id="optName" value="Mocap" spellcheck="false"></label>
+        <label>Personagem <select id="rigSelect"><option value="">Humanoid do Womb</option></select></label>
+        <label>Suavização <input id="optSmooth" type="range" min="0" max="4" step="0.1" value="1.2"><span id="smoothVal">1.2</span></label>
+        <label>FOV vertical da câmera (°) <input id="optFov" type="number" value="45" min="20" max="100"></label>
+        <label class="chk"><input type="checkbox" id="optRoot" checked> root motion (deslocamento real)</label>
+        <label class="chk"><input type="checkbox" id="optFeet" checked> travar pés no chão (IK)</label>
+        <label class="chk"><input type="checkbox" id="optLoop"> loop perfeito (acha o melhor ciclo)</label>
+        <label class="chk"><input type="checkbox" id="optFace" checked> alinhar frente para +Z</label>
+        <div class="row"><button id="solveBtn" disabled>⚙ Gerar</button><button id="saveBtn" class="accent" disabled>💾 Salvar .anim.json</button></div>
+        <div id="info" class="muted"></div>
+      </section>
+    </aside>
+    <section class="stage">
+      <div class="panes">
+        <div class="pane"><video id="video" playsinline muted></video><canvas id="overlay"></canvas><div class="lbl">vídeo + esqueleto 2D</div></div>
+        <div class="pane" id="view3d"><div class="lbl">resultado 3D</div></div>
+      </div>
+      <div class="timeline">
+        <button id="playBtn" class="mini">▶</button>
+        <input id="scrub" type="range" min="0" max="1000" value="0">
+        <span id="timeLbl" class="muted">0.00s</span>
+        <label class="chk"><input type="checkbox" id="followCam" checked> câmera segue</label>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/editor/mocap.js"></script>
+</body>
+</html>

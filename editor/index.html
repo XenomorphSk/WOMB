@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WOMB — engine de jogos guiada por IA</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='26' fill='%23e4577c'/><circle cx='36' cy='34' r='9' fill='%230d0811'/></svg>">
+  <link rel="stylesheet" href="/editor/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="orb"></span><b>WOMB</b><small>útero de jogos</small></div>
+    <div class="proj">
+      <select id="projectSelect" title="Projeto"></select>
+      <button id="newProjectBtn" class="ghost">+ Novo jogo</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="ai">
+      <label>IA</label>
+      <select id="providerSelect"></select>
+      <input id="modelInput" list="modelList" placeholder="modelo (padrão)" spellcheck="false">
+      <datalist id="modelList"></datalist>
+    </div>
+ <button id="mocapBtn" class="ghost" title="Captura de movimento por vídeo → animação 3D">🎥 Mocap</button>
+    <button id="checkpointsBtn" class="ghost" title="Checkpoints (voltar no tempo)">⟲ Histórico</button>
+    <button id="exportBtn" class="ghost" title="Exportar jogo standalone">⇪ Exportar</button>
+    <button id="settingsBtn" class="ghost icon" title="Configurações">⚙</button>
+  </header>
+
+  <main id="workspace" class="hidden">
+    <aside class="left">
+      <section>
+        <h3>Gestação <small id="projectMode"></small></h3>
+        <textarea id="briefInput" rows="4" placeholder="Descrição do jogo (vai pro contexto da IA)…"></textarea>
+      </section>
+      <section class="assets">
+        <h3>Assets <button id="uploadBtn" class="mini">upload</button></h3>
+        <input id="fileInput" type="file" multiple hidden>
+        <div id="dropZone" class="drop">Arraste texturas, áudios, modelos (.glb .fbx .obj), animações, vídeos (mocap), fontes…</div>
+        <div id="assetList" class="tree"></div>
+      </section>
+      <section class="files">
+        <h3>Código</h3>
+        <div id="fileList" class="tree"></div>
+      </section>
+    </aside>
+
+    <section class="center">
+      <div class="previewBar">
+        <span class="dot" id="liveDot" title="auto-reload"></span>
+        <button id="reloadBtn" class="mini">↻ recarregar</button>
+        <label class="chk"><input type="checkbox" id="autoReload" checked> auto</label>
+        <span class="spacer"></span>
+        <span id="fpsLabel" class="muted"></span>
+        <a id="openTab" class="mini" target="_blank">abrir em aba ↗</a>
+        <button id="fullBtn" class="mini">⛶</button>
+      </div>
+      <div class="previewWrap"><iframe id="preview" allow="autoplay; fullscreen; gamepad; pointer-lock" title="preview"></iframe></div>
+      <div class="console" id="consolePanel">
+        <div class="consoleBar">
+          <b>Console</b><span id="errCount" class="badge hidden">0</span>
+          <span class="spacer"></span>
+          <button id="fixErrorsBtn" class="mini accent hidden">🩺 Pedir pra IA corrigir</button>
+          <button id="clearConsole" class="mini">limpar</button>
+          <button id="toggleConsole" class="mini">▾</button>
+        </div>
+        <div id="consoleLog" class="log"></div>
+      </div>
+    </section>
+
+    <aside class="right">
+      <div class="chatHead">
+        <b>Guia da IA</b>
+        <span id="sessionInfo" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="newSessionBtn" class="mini" title="Nova conversa com a IA (mantém o código)">nova conversa</button>
+      </div>
+      <div id="chat" class="chat"></div>
+      <div class="quick" id="quickPrompts"></div>
+      <div class="composer">
+        <div id="attachments" class="chips"></div>
+        <textarea id="promptInput" rows="3" placeholder="Descreva o que a IA deve criar ou mudar… (Ctrl+Enter envia)"></textarea>
+        <div class="composerBar">
+          <button id="attachBtn" class="mini" title="Anexar arquivo (vai para assets)">📎 anexar</button>
+          <span class="spacer"></span>
+          <span id="busy" class="busy hidden"><i></i><i></i><i></i> gestando…</span>
+          <button id="stopBtn" class="danger hidden">■ parar</button>
+          <button id="sendBtn" class="accent">Enviar ➤</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section id="welcome" class="welcome hidden">
+    <div class="hero">
+      <div class="bigOrb"><span></span></div>
+      <h1>Conceba um jogo.</h1>
+      <p>O Womb conecta o <b>Claude Code</b>, o <b>Codex</b> ou a <b>API da OpenRouter</b> a uma engine 2D/3D com animação de nível AAA.
+        Você descreve, anexa assets e vai guiando — a IA escreve o jogo e o preview atualiza ao vivo.</p>
+      <form id="newForm" class="newForm">
+        <input id="newName" placeholder="nome-do-jogo" required pattern="[A-Za-z0-9_\-. ]+" maxlength="60">
+        <div class="modes">
+          <label><input type="radio" name="mode" value="3d" checked><span><b>3D</b><small>three.js · personagens · IK · root motion</small></span></label>
+          <label><input type="radio" name="mode" value="2d"><span><b>2D</b><small>sprites · tilemaps · física arcade</small></span></label>
+        </div>
+        <textarea id="newBrief" rows="4" placeholder="Descreva o jogo: gênero, mecânicas, estilo visual, referências… (opcional — vira o primeiro prompt)"></textarea>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="newSendBrief" checked> enviar descrição para a IA ao criar</label>
+          <span class="spacer"></span>
+          <button type="button" id="cancelNew" class="ghost hidden">cancelar</button>
+          <button class="accent">Criar ✦</button>
+        </div>
+      </form>
+      <div id="recent" class="recent"></div>
+    </div>
+  </section>
+
+  <dialog id="settingsDlg">
+    <form method="dialog" class="dlg">
+      <h2>Configurações</h2>
+      <label>IA padrão <select id="setProvider"></select></label>
+      <label>Chave da OpenRouter <input id="setOpenrouter" type="password" placeholder="sk-or-…" autocomplete="off"></label>
+      <label>Permissões do Claude Code
+        <select id="setClaudePerm">
+          <option value="acceptEdits">acceptEdits — edita arquivos, sem comandos de shell (seguro)</option>
+          <option value="auto">auto — classificador decide</option>
+          <option value="bypassPermissions">bypassPermissions — tudo liberado</option>
+        </select>
+      </label>
+      <label>Sandbox do Codex
+        <select id="setCodexSandbox">
+          <option value="workspace-write">workspace-write — escreve só no projeto (seguro)</option>
+          <option value="danger-full-access">danger-full-access — sem sandbox</option>
+        </select>
+      </label>
+      <p class="muted">A chave fica salva só nesta máquina em <code>.womb/settings.json</code>.</p>
+      <div class="row"><span class="spacer"></span><button value="cancel" class="ghost">Cancelar</button><button id="saveSettings" value="ok" class="accent">Salvar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="checkpointsDlg">
+    <form method="dialog" class="dlg wide">
+      <h2>Checkpoints</h2>
+      <p class="muted">Cada resposta da IA gera um checkpoint. Restaurar não apaga o histórico — cria um novo checkpoint.</p>
+      <div id="checkpointList" class="cpList"></div>
+      <div class="row"><span class="spacer"></span><button class="ghost">Fechar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="exportDlg">
+    <form method="dialog" class="dlg wide">
+      <h2>Exportar jogo</h2>
+      <p class="muted">Gera builds prontos para distribuir. As ferramentas (Electron, Android build-tools) são baixadas uma única vez para <code>.womb/toolchains</code>.</p>
+      <div class="targets">
+        <label class="tgt"><input type="checkbox" value="web" checked><b>🌐 Web</b><small>pasta estática (itch.io, GitHub Pages…)</small></label>
+        <label class="tgt"><input type="checkbox" value="windows"><b>🪟 Windows</b><small>.exe x64 (Electron) em .zip</small></label>
+        <label class="tgt"><input type="checkbox" value="linux"><b>🐧 Linux</b><small>x64 (Electron) em .tar.gz</small></label>
+        <label class="tgt"><input type="checkbox" value="linux-arm64"><b>🐧 Linux ARM64</b><small>Raspberry Pi 4/5, etc.</small></label>
+        <label class="tgt"><input type="checkbox" value="android"><b>🤖 Android</b><small>.apk assinado (requer Java)</small></label>
+      </div>
+      <label class="row">Orientação no Android
+        <select id="expOrientation"><option value="sensorLandscape">paisagem</option><option value="sensorPortrait">retrato</option><option value="fullSensor">livre</option></select>
+      </label>
+      <div class="progress"><div id="expProg"></div></div>
+      <pre id="exportLog" class="code explog"></pre>
+      <div id="exportArtifacts" class="artifacts"></div>
+      <div class="row"><span class="spacer"></span><button class="ghost" id="expClose">Fechar</button><button type="button" class="accent" id="expGo">⇪ Exportar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="fileDlg">
+    <form method="dialog" class="dlg wide">
+      <h2 id="fileDlgTitle"></h2>
+      <pre id="fileDlgBody" class="code"></pre>
+      <div class="row"><span class="spacer"></span><button class="ghost">Fechar</button></div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/editor/app.js"></script>
+</body>
+</html>

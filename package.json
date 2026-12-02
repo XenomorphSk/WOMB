@@ -1,0 +1,21 @@
+{
+  "name": "womb",
+  "version": "0.1.0",
+  "description": "Womb — AI-guided game engine hub (2D/3D) for Claude Code, Codex and OpenRouter",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch-path=server server/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "three": "^0.170.0"
+  },
+  "bin": {
+    "womb": "server/index.js"
+  }
+}
