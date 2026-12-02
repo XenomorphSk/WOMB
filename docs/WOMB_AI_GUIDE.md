@@ -88,6 +88,32 @@ new Humanoid({ color, accent }) // procedural mannequin, Mixamo bone names, + Hu
 GLTF models: `const gltf = assets.get('knight'); const model = gltf.scene; model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });`
 Check the model's scale/orientation (Mixamo FBX are often 100× → `model.scale.setScalar(0.01)`); characters should face +Z.
 
+## Realistic graphics & open worlds — `World3D({ graphics })` (template: `openworld`)
+
+```js
+const world = new World3D(game, { graphics: 'auto', time: 16.5, timeScale: 0 /* 1/60 = 1 game hour per real minute */,
+  post: { bloom: { strength: 0.05 }, fog: { density: 0.002 }, tonemap: 'agx' /* 'aces' | 'neutral' */, exposure: { auto: true } } });
+world.setQuality('low' | 'medium' | 'high' | 'ultra'); world.quality; world.preset; world.stats(true) // perf HUD (fps, draws, tris, res)
+world.sky.time = 6.2; world.sky.timeScale; world.sky.turbidity; world.sky.daylight (0..1); world.sky.sunDirection
+const terrain = world.addTerrain(new Terrain({ preset: 'islands' | 'plains' | 'hills' | 'mountains', seed, flatten: [{ x, z, radius, height }] }));
+terrain.heightAt(x, z) / normalAt / slopeAt / surfaceAt(x, z) → { height, normal, rock, sand, snow, grass, underwater }
+// custom shape: new Terrain({ height: (x, z, noise) => noise.fbm2(x * 0.002, z * 0.002, 6) * 120 })
+const water = new Water(world, { level: 0, terrain }); water.heightAt(x, z)   // Gerstner ocean with shore foam
+const nature = new Foliage(world, terrain, { density: world.preset.foliageDensity });
+nature.addGrass(); nature.addTrees(); nature.addRocks();   // GPU-instanced, streamed in tiles, wind-animated, LODs
+nature.addLayer({ name, lods: [{ geometry, material, distance }], density, radius, tile, rule: s => s.grass > 0.5 && !s.underwater })
+new FootIK({ ground: world.ground })   // terrain + colliders; CharacterController / ThirdPersonCamera use terrain automatically
+```
+What it does: HDR pipeline (MSAA, SAO ambient occlusion, physically based bloom, sun shafts, auto exposure, height fog
+with sun in-scatter, AgX/ACES tonemap, colour grading, FXAA, **dynamic resolution** to hold the target fps), physical
+sky + time of day + stars/moon, sky-generated IBL, cascaded shadows, quadtree-LOD streaming terrain (constant cost,
+any size world). Performance rules for big worlds:
+- Repeated static props → `instanceStatic(root)` (one draw call per mesh type) or a `Foliage` layer; heavy meshes → `await autoLOD(mesh)`.
+- Register distant/small objects with `world.culler.add(obj)` (distance culling + shadow culling); use `world.onUpdate(fn)` for per-frame systems.
+- Prefer few materials, compressed/power-of-two textures, `castShadow` only on things that matter; check `world.stats(true)` (aim < 1500 draws).
+- Never set `scene.fog`/`scene.background` or add your own lights for the sun when `graphics` is on — the sky drives them.
+- Point/spot lights are fine for local lights (headlights, lamps) but keep them few and with small `distance`.
+
 ## Animation system (AAA-style) — `womb/3d.js` (also `womb/anim.js`)
 
 Pipeline each frame: **graph & layers → bone masks / additive → inertialization → bones → post (IK, springs)**.

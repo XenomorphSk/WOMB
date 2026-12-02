@@ -25,6 +25,7 @@ const MODEL_SUGGESTIONS = {
 };
 const QUICK = {
   '3d': ['Troque o boneco por um modelo que eu enviei', 'Adicione inimigos com IA e combate', 'Deixe as animações mais pesadas e expressivas', 'Crie uma fase com plataformas e coletáveis', 'Adicione menu inicial e HUD'],
+  openworld: ['Adicione uma cidade com ruas e prédios', 'Coloque veículos dirigíveis', 'Adicione NPCs andando pelo mapa', 'Ciclo de dia e noite em tempo real', 'Crie missões com marcadores no mapa'],
   '2d': ['Adicione inimigos que patrulham', 'Use a spritesheet que eu enviei no jogador', 'Crie mais 3 fases', 'Adicione chefe no final', 'Adicione menu inicial e música'],
 };
 

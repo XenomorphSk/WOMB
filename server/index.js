@@ -95,7 +95,7 @@ function buildPrompt({ prompt, attachments, inventory, errors, mode }) {
   if (inventory?.length) {
     p += `\n\n[Womb] Assets currently in the project:\n` + inventory.slice(0, 200).map(a => `- ${a}`).join('\n');
   }
-  p += `\n\n[Womb] This is a ${mode.toUpperCase()} Womb project. Follow CLAUDE.md / AGENTS.md. The entry point is index.html + src/main.js; ` +
+  p += `\n\n[Womb] This is a ${mode === "openworld" ? "3D OPEN-WORLD (World3D graphics stack: Terrain, Water, Foliage, SkySystem)" : mode.toUpperCase()} Womb project. Follow CLAUDE.md / AGENTS.md. The entry point is index.html + src/main.js; ` +
     `the preview reloads automatically when you save. Reply to the user in the language they wrote in, briefly summarising what changed.`;
   return p;
 }

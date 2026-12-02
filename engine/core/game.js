@@ -52,7 +52,7 @@ export class Game extends Emitter {
     this._last = performance.now();
     const tick = now => {
       this._raf = requestAnimationFrame(tick);
-      let dt = Math.min((now - this._last) / 1000, this.maxDelta);
+      let dt = Math.max(0, Math.min((now - this._last) / 1000, this.maxDelta));   // rAF time can precede start()
       this._last = now;
       this.input.poll();
       if (!this.paused) {

@@ -106,9 +106,12 @@ export class CharacterController {
   update(dt) {
     const p = this.object.position;
     this.justLanded = false;
+    const prevY = p.y;
     this.velocity.y -= this.gravity * dt;
     p.y += this.velocity.y * dt;
-    const hit = this.world.raycast(_o.set(p.x, p.y + this.stepHeight + 0.1, p.z), _v.set(0, -1, 0), this.stepHeight + 0.1 + (this.grounded ? this.snapDistance : 0.05) + Math.max(0, -this.velocity.y * dt));
+    // cast from above the previous height, so a long frame (or a fast fall) can never tunnel through the ground
+    const top = Math.max(prevY, p.y) + this.stepHeight + 0.1;
+    const hit = this.world.raycast(_o.set(p.x, top, p.z), _v.set(0, -1, 0), top - p.y + (this.grounded ? this.snapDistance : 0.05));
     if (hit && this.velocity.y <= 0 && hit.normal.y >= this.maxSlopeCos) {
       if (!this.grounded) this.justLanded = true;
       p.y = hit.point.y; this.velocity.y = 0; this.grounded = true; this.groundNormal.copy(hit.normal); this.airTime = 0;

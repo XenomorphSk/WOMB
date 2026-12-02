@@ -37,7 +37,7 @@ export async function createProject({ name, mode = '3d', brief = '' }) {
   const n = safeName(name);
   const dir = projectDir(n);
   if (fs.existsSync(dir)) throw Object.assign(new Error('Projeto já existe'), { status: 409 });
-  if (!['2d', '3d'].includes(mode)) throw Object.assign(new Error('mode must be 2d or 3d'), { status: 400 });
+  if (!['2d', '3d', 'openworld'].includes(mode)) throw Object.assign(new Error('mode must be 2d, 3d or openworld'), { status: 400 });
   await copyDir(path.join(ROOT, 'templates', mode), dir);
   for (const f of ASSET_FOLDERS) {
     await fsp.mkdir(path.join(dir, 'assets', f), { recursive: true });

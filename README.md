@@ -48,6 +48,7 @@ Requisitos: Node 20+, git (para os checkpoints) e pelo menos um destes:
 | `womb` | `Game` (loop fixo + variável, cenas, timers/tweens), `Input` (ações, eixos, gamepad, pointer lock), `Assets` (png/jpg, áudio, glb/gltf/vrm, fbx, obj, bvh, hdr, fontes, json), `AudioSystem` (buses, música com crossfade, **SFX procedurais**), `UI` (HUD em DOM), math (`Spring`, `damp`, `Ease`, PRNG com seed) |
 | `womb/2d.js` | `Renderer2D` (resolução virtual, pixel-perfect), `Camera2D` (follow com deadzone, bounds, shake), `Sprite`/`SpriteSheet`/`AnimatedSprite` (eventos por frame), `pixelArt()`, `Tilemap` (strings ou Tiled), `Physics2D` (AABB, one-way, coyote time), `Particles2D` |
 | `womb/3d.js` | `World3D` (PBR, ACES, sombras suaves, céu, fog, bloom/SSAO), `ThirdPersonCamera` (colisão, zoom, gamepad), `CharacterController` (degraus, rampas, deslize na parede), `Humanoid` (manequim procedural com esqueleto compatível com Mixamo + 11 clips), `Blocks`/`gridTexture` para greybox |
+| `womb/3d.js` (gráficos) | `World3D({ graphics })`: pipeline HDR, céu físico com ciclo dia/noite, sombras em cascata, `Terrain`, `Water`, `Foliage`, presets de qualidade (abaixo) |
 | `womb/anim.js` | o sistema de animação (abaixo) |
 | `womb/mocap.js` | captura de movimento por vídeo (abaixo) |
 
@@ -80,6 +81,35 @@ Validação numérica (`Humanoid`): escorregamento do pé plantado caiu de 1.16 
 correr a 1.33 e 3.54 m/s (alvo 1.4 e 3.6, já contando a aceleração),
 no máximo 3.7°/frame numa transição inertializada, foot IK com 0.200 m de diferença exata num degrau de 0.2 m, look-at
 com 0.1° de erro, retarget com erro máximo de 0.7°.
+
+### Gráficos realistas e mundo aberto
+
+`new World3D(game, { graphics: 'auto' })` liga o pipeline realista:
+
+- **Iluminação:** céu físico (Preetham) com sol e lua calculados por hora, latitude e estação. A cor do sol vem da
+  transmitância atmosférica, por isso o pôr do sol fica naturalmente laranja. Iluminação ambiente (IBL) é gerada do
+  próprio céu, e há estrelas à noite.
+- **Pós-processamento HDR:** MSAA, oclusão ambiente (SAO), bloom físico, raios de sol (god rays), exposição
+  automática (adaptação do olho), neblina de altura com espalhamento do sol, tonemapping AgX/ACES, color grading,
+  vinheta, grão e FXAA.
+- **Sombras em cascata (CSM):** nítidas perto da câmera e alcançando centenas de metros.
+- **Terreno com streaming:** quadtree com LOD contínuo, sem emendas, com custo constante independente do tamanho do
+  mundo. Presets `islands`, `plains`, `hills` e `mountains`, ou uma função de altura sua. Texturização procedural
+  por inclinação, altura e praia.
+- **Oceano:** ondas Gerstner, espuma na costa e nas cristas, transparência por profundidade.
+- **Vegetação:** grama, árvores e pedras instanciadas na GPU, carregadas em blocos ao redor do jogador, com vento e
+  LOD.
+- **Otimização:**
+  - presets `low`, `medium`, `high` e `ultra`, detectados pela GPU ou trocados em tempo real com `world.setQuality`;
+  - **resolução dinâmica** que segura o fps alvo;
+  - culling por distância, `instanceStatic` e `autoLOD`;
+  - HUD de desempenho com `world.stats(true)`.
+
+Sobre o "nível GTA 6 / RDR2", sendo honesto: a engine entrega a *tecnologia* desse tipo de jogo (luz, céu, mundo
+aberto com streaming, vegetação, oceano, animação com mocap). O que separa um jogo assim do resto são anos de
+**conteúdo**: modelos, texturas fotogramétricas, cidades, missões, vozes. Isso continua sendo trabalho seu (e da IA)
+em cima da engine. E por rodar em WebGL2 no navegador ou no Electron, não há ray tracing nem Nanite/Lumen. A luz
+global é aproximada por IBL do céu mais AO.
 
 ### Mocap por vídeo (🎥 Mocap)
 
@@ -126,6 +156,8 @@ Dicas: corpo inteiro no quadro, câmera parada, boa luz, uma pessoa só.
 
 ## Templates
 
+- **Mundo aberto:** ilhas infinitas com oceano, grama, árvores e pedras, o personagem completo do template 3D andando
+  pelo terreno com foot IK. T acelera o tempo (dia e noite), G troca a qualidade gráfica, F3 mostra o desempenho.
 - **3D:** demonstra o sistema inteiro: manequim com blend de locomoção e root motion, pulo, queda e aterrissagem
   inertializados, agachar, aceno (camada mascarada), soco, inclinação aditiva nas curvas, foot IK em escadas, rampa e
   pedras, cabeça seguindo um orbe, rabo de cavalo com física e passos com som. F1 mostra o estado do grafo.
@@ -147,5 +179,5 @@ Dicas: corpo inteiro no quadro, câmera parada, boa luz, uma pessoa só.
 
 ## Próximos passos possíveis
 
-Física rígida (Rapier/WASM), navmesh e IA de NPCs, motion matching, ragdoll, editor visual de state machine e timeline de
+Física rígida (Rapier/WASM), veículos, cidades procedurais, renderização WebGPU, navmesh e IA de NPCs, motion matching, ragdoll, editor visual de state machine e timeline de
 animação, geração de assets por IA (imagem, áudio, 3D), mocap multi-câmera e de mãos/rosto, build iOS.
