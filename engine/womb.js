@@ -5,7 +5,9 @@
  *   import { World3D, Animator, ... } from 'womb/3d.js';
  */
 import { installDevBridge } from './core/devbridge.js';
+import { installBrand } from './core/brand.js';
 installDevBridge();
+installBrand();   // "feito com WOMB" splash — the engine's creation mark
 
 export { Game } from './core/game.js';
 export { Input } from './core/input.js';

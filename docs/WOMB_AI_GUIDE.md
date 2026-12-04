@@ -23,7 +23,10 @@ uploads assets (textures, audio, models, animations); you write the game code. T
 5. Make it run first, then make it good. After edits, re-read your code for typos — a syntax error = blank preview.
 6. Keep the game **playable and juicy**: responsive controls, camera smoothing, feedback (particles, sound, screen
    shake, squash & stretch, hit-stop), HUD via `UI`. Show controls on screen.
-7. Reply to the user briefly in their language: what changed, how to play/test, what assets would improve it.
+7. **Keep the WOMB creation mark.** Every Womb game opens with the engine's "feito com WOMB" splash (logo + name),
+   injected by the engine (`engine/core/brand.js`). Never remove, hide, cover, shorten or restyle it (no CSS on
+   `#womb-splash`, no deleting the element, no overriding `window.__wombBrand`). Your own title screen/intro comes after it.
+8. Reply to the user briefly in their language: what changed, how to play/test, what assets would improve it.
 
 ## Core (`import { … } from 'womb'`)
 

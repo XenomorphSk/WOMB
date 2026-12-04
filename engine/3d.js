@@ -3,6 +3,8 @@
  *   import * as THREE from 'three';
  *   import { World3D, Humanoid, Terrain, Foliage, Water, Animator, ... } from 'womb/3d.js';
  */
+import { installBrand } from './core/brand.js';
+installBrand();
 export { World3D, gridTexture, Blocks } from './3d/world3d.js';
 export { ThirdPersonCamera, CharacterController } from './3d/controllers.js';
 export { Humanoid, humanoidClips } from './3d/humanoid.js';

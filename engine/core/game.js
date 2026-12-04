@@ -3,6 +3,7 @@ import { Assets } from './assets.js';
 import { AudioSystem } from '../audio/audio.js';
 import { Emitter, Timers } from './events.js';
 import { reportStats } from './devbridge.js';
+import { installBrand } from './brand.js';
 
 /**
  * Game: owns the clock, input, assets, audio and an optional scene stack.
@@ -17,6 +18,7 @@ import { reportStats } from './devbridge.js';
 export class Game extends Emitter {
   constructor({ canvas = null, fixedStep = 1 / 60, maxDelta = 0.1, autoResize = true } = {}) {
     super();
+    installBrand();
     this.canvas = canvas || createCanvas();
     this.fixedStep = fixedStep;
     this.maxDelta = maxDelta;

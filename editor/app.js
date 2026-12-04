@@ -72,9 +72,10 @@ async function openProject(name) {
   reloadPreview(true);
   $('#openTab').href = `/play/${encodeURIComponent(name)}/`;
   renderQuick();
+  setBusy(false);
   await loadHistory();
   connectEvents();
-  if (S.meta.busy) setBusy(true, 'A IA ainda está trabalhando neste projeto (iniciado antes)…');
+  resumeTurn();
 }
 
 async function refreshProject() {
@@ -270,17 +271,14 @@ function md(src) {
 function setBusy(b, status) {
   S.busy = b;
   $('#busy').classList.toggle('hidden', !b); $('#stopBtn').classList.toggle('hidden', !b);
+  $('#stopBtn').disabled = false; $('#stopBtn').textContent = '■ parar';
   $('#sendBtn').disabled = b;
   if (status) logConsole(status, 'warn');
 }
 
-async function send(extra = {}) {
-  const prompt = $('#promptInput').value.trim();
-  if (!prompt || S.busy || !S.project) return;
-  const provider = $('#providerSelect').value, model = $('#modelInput').value.trim();
+/** Live view of an AI turn: a message box fed by the job's NDJSON event stream. */
+function liveTurn({ provider, model }) {
   const chat = $('#chat');
-  chat.querySelector('.empty')?.remove();
-  chat.append(renderMessage({ role: 'user', text: prompt, attachments: S.attachments }));
   const box = el('div', { class: 'msg assistant' });
   const meta = el('div', { class: 'meta' }, providerLabel(provider) + (model ? ` · ${model}` : ''));
   const status = el('div', { class: 'status' }, 'conectando…');
@@ -288,49 +286,123 @@ async function send(extra = {}) {
   const body = el('div', { class: 'body' });
   box.append(meta, toolsEl, body, status);
   chat.append(box); chat.scrollTop = chat.scrollHeight;
-  let text = '';
-  const payload = { prompt, provider, model, attachments: [...S.attachments], ...extra };
-  if (S.newSession) { payload.newSession = true; S.newSession = false; }
-  $('#promptInput').value = ''; S.attachments = []; renderAttachments();
-  setBusy(true);
-  try {
-    const res = await fetch(`/api/projects/${encodeURIComponent(S.project)}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i); buf = buf.slice(i + 1);
-        if (!line.trim()) continue;
-        const ev = JSON.parse(line);
-        if (ev.type === 'text') { text += (text ? '\n\n' : '') + ev.text; body.innerHTML = md(text); }
-        else if (ev.type === 'tool') { tools.push(ev); const n = toolList(tools); toolsEl.replaceWith(n); toolsEl = n; status.textContent = `${ev.name} ${ev.detail || ''}`; }
-        else if (ev.type === 'status') status.textContent = ev.text;
-        else if (ev.type === 'thinking') status.textContent = '💭 ' + ev.text.slice(0, 140);
-        else if (ev.type === 'error') box.append(el('div', { class: 'err' }, '⚠ ' + ev.text));
-        else if (ev.type === 'log') { /* raw CLI logs: keep quiet */ }
-        else if (ev.type === 'done') {
-          status.remove();
-          if (ev.checkpoint) meta.append(' ', el('code', {}, ev.checkpoint));
-          if (ev.cost) meta.append(` · $${ev.cost.toFixed(3)}`);
-        }
-        chat.scrollTop = chat.scrollHeight;
+  let text = '', finished = false;
+  return {
+    box,
+    get finished() { return finished; },
+    event(ev) {
+      if (ev.type === 'text') { text += (text ? '\n\n' : '') + ev.text; body.innerHTML = md(text); }
+      else if (ev.type === 'tool') { tools.push(ev); const n = toolList(tools); toolsEl.replaceWith(n); toolsEl = n; status.textContent = `${ev.name} ${ev.detail || ''}`; }
+      else if (ev.type === 'status') status.textContent = ev.text;
+      else if (ev.type === 'thinking') status.textContent = '💭 ' + ev.text.slice(0, 140);
+      else if (ev.type === 'error') box.append(el('div', { class: 'err' }, '⚠ ' + ev.text));
+      else if (ev.type === 'done') {
+        finished = true;
+        status.remove();
+        if (ev.stopped) body.append(el('p', { class: 'muted' }, el('i', {}, '(interrompido pelo usuário)')));
+        if (ev.checkpoint) meta.append(' ', el('code', {}, ev.checkpoint));
+        if (ev.cost) meta.append(` · $${ev.cost.toFixed(3)}`);
       }
+      chat.scrollTop = chat.scrollHeight;
+    },
+    fail(msg) { if (!finished) { status.remove(); box.append(el('div', { class: 'err' }, '⚠ ' + msg)); finished = true; } },
+  };
+}
+
+/** Read an NDJSON response, handing each event to `onEvent`. */
+async function readEvents(res, onEvent) {
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (line.trim()) onEvent(JSON.parse(line));
     }
-  } catch (err) {
-    box.append(el('div', { class: 'err' }, '⚠ ' + err.message)); status.remove();
-  } finally {
+  }
+}
+
+/**
+ * Follow a turn until it ends. If the connection drops while the job is still running on the
+ * server (network blip, server restart…), reattach to it instead of losing the answer.
+ */
+async function followTurn(project, firstRes, turnFor) {
+  let res = firstRes, turn = null;
+  const onEvent = ev => {
+    if (ev.type === 'start') { if (!turn) turn = turnFor(ev); return; }
+    (turn ||= turnFor({}))?.event(ev);
+  };
+  for (let attempt = 0; ; attempt++) {
+    try { await readEvents(res, onEvent); } catch { /* dropped */ }
+    if (S.project !== project || turn?.finished) break;
+    await new Promise(r => setTimeout(r, Math.min(500 * (attempt + 1), 3000)));
+    try {
+      res = await fetch(`/api/projects/${encodeURIComponent(project)}/chat/stream`);
+      if (res.headers.get('content-type')?.includes('application/json')) break;   // job is over
+      turn?.box.remove(); turn = null;                                           // the stream replays from the start
+    } catch { if (attempt > 20) break; }
+  }
+  if (S.project === project) {
+    if (turn && !turn.finished) { turn.box.remove(); await loadHistory(); }   // ended while we were away: show the saved answer
     setBusy(false);
     refreshProject();
   }
 }
+
+async function send(extra = {}) {
+  const prompt = $('#promptInput').value.trim();
+  if (!prompt || S.busy || !S.project) return;
+  const project = S.project;
+  const provider = $('#providerSelect').value, model = $('#modelInput').value.trim();
+  const chat = $('#chat');
+  chat.querySelector('.empty')?.remove();
+  const userBox = renderMessage({ role: 'user', text: prompt, attachments: S.attachments });
+  chat.append(userBox);
+  const payload = { prompt, provider, model, attachments: [...S.attachments], ...extra };
+  if (S.newSession) { payload.newSession = true; S.newSession = false; }
+  $('#promptInput').value = ''; S.attachments = []; renderAttachments();
+  setBusy(true);
+  let res;
+  try {
+    res = await fetch(`/api/projects/${encodeURIComponent(project)}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  } catch (err) {
+    const t = liveTurn({ provider, model }); t.fail(err.message);
+    setBusy(false);
+    return;
+  }
+  await followTurn(project, res, () => liveTurn({ provider, model }));
+}
+
+/** After opening a project (or reloading the page): reattach to an AI turn still running on the server. */
+async function resumeTurn() {
+  const project = S.project;
+  let res;
+  try { res = await fetch(`/api/projects/${encodeURIComponent(project)}/chat/stream`); } catch { return; }
+  if (res.headers.get('content-type')?.includes('application/json')) return;     // nothing running
+  setBusy(true);
+  const chat = $('#chat');
+  chat.querySelector('.empty')?.remove();
+  let shownPrompt = false;
+  await followTurn(project, res, start => {
+    if (start.prompt && !shownPrompt) { shownPrompt = true; chat.append(renderMessage({ role: 'user', text: start.prompt, attachments: start.attachments })); }
+    return liveTurn({ provider: start.provider, model: start.model });
+  });
+}
+
 $('#sendBtn').onclick = () => send();
 $('#promptInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
-$('#stopBtn').onclick = () => api(`/projects/${encodeURIComponent(S.project)}/cancel`, { method: 'POST' });
+$('#stopBtn').onclick = async () => {
+  const btn = $('#stopBtn');
+  btn.disabled = true; btn.textContent = 'parando…';
+  try {
+    const r = await api(`/projects/${encodeURIComponent(S.project)}/cancel`, { method: 'POST' });
+    if (!r.running) setBusy(false);
+  } catch (e) { btn.disabled = false; btn.textContent = '■ parar'; logConsole('Falha ao parar: ' + e.message, 'error'); }
+};
 $('#newSessionBtn').onclick = () => { S.newSession = true; $('#sessionInfo').textContent = 'próxima mensagem inicia nova conversa'; };
 
 // ------------------------------------------------------------------ provider / model

@@ -49,7 +49,7 @@ async function poseModel(variant) {
   return downloads.get(variant);
 }
 
-const jobs = new Map();          // project -> { controller, startedAt, prompt }
+const jobs = new Map();          // project -> running AI job (see handleChat)
 const watchers = new Map();      // project -> { watcher, clients:Set<res> }
 
 async function getSettings() {
@@ -100,6 +100,20 @@ function buildPrompt({ prompt, attachments, inventory, errors, mode }) {
   return p;
 }
 
+/**
+ * An AI turn runs as a job that belongs to the server, not to the browser tab that started it:
+ * reloading the page doesn't stop it. Every event is buffered in the job so a reconnecting
+ * editor can replay it (GET …/chat/stream), and the partial answer is written to history.json
+ * while it runs, so it survives even a server restart.
+ */
+function attachJob(job, res) {
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  for (const ev of job.events) res.write(JSON.stringify(ev) + '\n');
+  if (job.finished) return res.end();
+  job.clients.add(res);
+  res.on('close', () => job.clients.delete(res));   // the job keeps running
+}
+
 async function handleChat(req, res, project) {
   const body = await readJSONBody(req);
   const prompt = String(body.prompt || '').trim();
@@ -109,33 +123,47 @@ async function handleChat(req, res, project) {
   const providerId = body.provider || settings.defaultProvider || 'claude-code';
   const provider = PROVIDERS[providerId];
   if (!provider) return sendJSON(res, 400, { error: 'provider desconhecido' });
+  if (jobs.has(project)) return sendJSON(res, 409, { error: 'A IA já está trabalhando neste projeto. Aguarde ou pare.' });   // re-check after await
 
-  const dir = P.projectDir(project);
-  const meta = await readJSON(path.join(dir, 'womb.json'), {});
-  await P.syncAIGuide(dir);
-  const history = await P.getHistory(project);
-  const attachments = (body.attachments || []).map(String);
-  const images = attachments.filter(a => /\.(png|jpe?g|webp|gif)$/i.test(a)).map(a => safeJoin(dir, a));
-  const fullPrompt = buildPrompt({ prompt, attachments, errors: body.errors, inventory: await P.assetInventory(project), mode: meta.mode || '3d' });
-
-  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-  const send = ev => { if (!res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
   const controller = new AbortController();
-  jobs.set(project, { controller, startedAt: Date.now(), prompt });
+  const userMsg = { role: 'user', text: prompt, attachments: (body.attachments || []).map(String), provider: providerId, time: Date.now() };
+  const assistant = { role: 'assistant', text: '', tools: [], provider: providerId, model: body.model || '', time: Date.now(), pending: true };
+  const job = { controller, startedAt: Date.now(), prompt, provider: providerId, model: body.model || '', userMsg, events: [], clients: new Set(), finished: false };
+  jobs.set(project, job);                          // claim the project before any await
+  attachJob(job, res);
+  runJob(project, job, { body, settings, provider, providerId, assistant }).catch(e => console.error('[chat]', e));
+}
 
-  const userMsg = { role: 'user', text: prompt, attachments, provider: providerId, time: Date.now() };
-  history.messages.push(userMsg);
-  const assistant = { role: 'assistant', text: '', tools: [], provider: providerId, model: body.model || '', time: Date.now() };
+async function runJob(project, job, { body, settings, provider, providerId, assistant }) {
+  const { controller, userMsg } = job;
+  const dir = P.projectDir(project);
+  const send = ev => {
+    job.events.push(ev);
+    for (const c of job.clients) if (!c.writableEnded) c.write(JSON.stringify(ev) + '\n');
+  };
+  let history = { messages: [], sessions: {} };
+  let saveTimer = null;
+  const saveSoon = () => { saveTimer ||= setTimeout(() => { saveTimer = null; P.saveHistory(project, history).catch(() => {}); }, 1500); };
   const onEvent = ev => {
     if (ev.type === 'text') assistant.text += (assistant.text ? '\n\n' : '') + ev.text;
     if (ev.type === 'tool') assistant.tools.push(`${ev.name} ${ev.detail || ''}`.trim());
     if (ev.type === 'error') assistant.error = ev.text;
     send(ev);
+    if (ev.type !== 'log') saveSoon();
   };
+  send({ type: 'start', prompt: userMsg.text, attachments: userMsg.attachments, provider: providerId, model: job.model, time: job.startedAt });
   send({ type: 'status', text: `Enviando para ${provider.label}…` });
 
   try {
+    const meta = await readJSON(path.join(dir, 'womb.json'), {});
+    await P.syncAIGuide(dir);
+    history = await P.getHistory(project);
     history.sessions ||= {};
+    history.messages.push(userMsg, assistant);
+    await P.saveHistory(project, history);
+    const images = userMsg.attachments.filter(a => /\.(png|jpe?g|webp|gif)$/i.test(a)).map(a => safeJoin(dir, a));
+    const fullPrompt = buildPrompt({ prompt: userMsg.text, attachments: userMsg.attachments, errors: body.errors, inventory: await P.assetInventory(project), mode: meta.mode || '3d' });
+    if (controller.signal.aborted) throw new Error('aborted');
     const result = await provider.run({
       dir, prompt: fullPrompt, model: body.model, session: body.newSession ? null : history.sessions[providerId],
       settings, images, onEvent, signal: controller.signal,
@@ -145,15 +173,20 @@ async function handleChat(req, res, project) {
   } catch (e) {
     if (!controller.signal.aborted) onEvent({ type: 'error', text: e.message });
   } finally {
-    if (controller.signal.aborted) { assistant.text += '\n\n(interrompido)'; send({ type: 'status', text: 'Interrompido' }); }
-    jobs.delete(project);
-    const sha = await git.checkpoint(dir, `IA (${providerId}): ${prompt.split('\n')[0]}`);
+    clearTimeout(saveTimer);
+    if (controller.signal.aborted) { assistant.text += (assistant.text ? '\n\n' : '') + '_(interrompido pelo usuário)_'; send({ type: 'status', text: 'Interrompido' }); }
+    let sha = null;
+    try { sha = await git.checkpoint(dir, `IA (${providerId}): ${userMsg.text.split('\n')[0]}`); } catch { /* no git */ }
     assistant.checkpoint = sha;
-    history.messages.push(assistant);
-    await P.saveHistory(project, history);
-    await P.updateProjectMeta(project, {});
-    send({ type: 'done', checkpoint: sha, cost: assistant.cost });
-    res.end();
+    delete assistant.pending;
+    if (!history.messages.includes(assistant)) history.messages.push(userMsg, assistant);
+    await P.saveHistory(project, history).catch(e => console.error('[chat] history', e));
+    await P.updateProjectMeta(project, {}).catch(() => {});
+    jobs.delete(project);
+    job.finished = true;
+    send({ type: 'done', checkpoint: sha, cost: assistant.cost, stopped: controller.signal.aborted });
+    for (const c of job.clients) c.end();
+    job.clients.clear();
   }
 }
 
@@ -275,7 +308,14 @@ const server = http.createServer(async (req, res) => {
         }
         if (c === 'history' && m === 'GET') {
           const h = await P.getHistory(b);
-          return sendJSON(res, 200, { messages: h.messages, providers: Object.keys(h.sessions || {}) });
+          const job = jobs.get(b);
+          let messages = h.messages;
+          if (job) messages = messages.filter(x => !x.pending && !(x.role === 'user' && x.time === job.userMsg.time));
+          else if (messages.some(x => x.pending)) {     // the server stopped mid-turn: keep what it wrote
+            for (const x of messages) if (x.pending) { delete x.pending; x.error ||= 'interrompido (o servidor do Womb foi encerrado durante a resposta)'; }
+            await P.saveHistory(b, h);
+          }
+          return sendJSON(res, 200, { messages, providers: Object.keys(h.sessions || {}), running: !!job });
         }
         if (c === 'history' && m === 'DELETE') {
           const h = await P.getHistory(b);
@@ -285,8 +325,17 @@ const server = http.createServer(async (req, res) => {
           await P.saveHistory(b, h);
           return sendJSON(res, 200, { ok: true });
         }
-        if (c === 'chat' && m === 'POST') return handleChat(req, res, b);
-        if (c === 'cancel' && m === 'POST') { jobs.get(b)?.controller.abort(); return sendJSON(res, 200, { ok: true }); }
+        if (c === 'chat' && m === 'POST' && !parts[4]) return handleChat(req, res, b);
+        if (c === 'chat' && parts[4] === 'stream' && m === 'GET') {
+          const job = jobs.get(b);
+          if (!job) return sendJSON(res, 200, { running: false });
+          return attachJob(job, res);
+        }
+        if (c === 'cancel' && m === 'POST') {
+          const job = jobs.get(b);
+          if (job && !job.controller.signal.aborted) { job.controller.abort(); job.events.push({ type: 'status', text: 'Parando…' }); }
+          return sendJSON(res, 200, { ok: true, running: !!job });
+        }
         if (c === 'events' && m === 'GET') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
           res.write(`event: hello\ndata: {}\n\n`);
@@ -310,6 +359,21 @@ const server = http.createServer(async (req, res) => {
     else res.end();
     if (!e.status) console.error(e);
   }
+});
+
+// Stopping the server (Ctrl+C) also stops running agents, which live in their own process groups.
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => {
+  for (const job of jobs.values()) job.controller.abort();
+  const t0 = Date.now();   // give the jobs a moment to save their history
+  const wait = setInterval(() => { if (!jobs.size || Date.now() - t0 > 4000) { clearInterval(wait); process.exit(0); } }, 100);
+});
+
+server.on('error', e => {
+  if (e.code === 'EADDRINUSE') {
+    console.error(`\n[womb] A porta ${PORT} já está em uso (outro Womb rodando?). Feche-o ou use WOMB_PORT=<porta> npm start\n`);
+    process.exit(1);
+  }
+  throw e;
 });
 
 server.listen(PORT, HOST, () => {
