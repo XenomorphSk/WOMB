@@ -100,6 +100,15 @@ function buildPrompt({ prompt, attachments, inventory, errors, mode }) {
   return p;
 }
 
+/** Last turns of the chat, for a provider that has to restart a conversation it can no longer resume. */
+function buildRecap(messages) {
+  const turns = messages.filter(m => m.text && !(m.role === 'assistant' && m.error)).slice(-12)
+    .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.length > 1200 ? m.text.slice(0, 1200) + '…' : m.text}`);
+  if (!turns.length) return '';
+  return `[Womb] The previous conversation could not be resumed. These are its last messages, for context only ` +
+    `(the code in the project is up to date; the user's current request comes after this block):\n<history>\n${turns.join('\n\n')}\n</history>`;
+}
+
 /**
  * An AI turn runs as a job that belongs to the server, not to the browser tab that started it:
  * reloading the page doesn't stop it. Every event is buffered in the job so a reconnecting
@@ -159,6 +168,7 @@ async function runJob(project, job, { body, settings, provider, providerId, assi
     await P.syncAIGuide(dir);
     history = await P.getHistory(project);
     history.sessions ||= {};
+    const recap = buildRecap(history.messages);
     history.messages.push(userMsg, assistant);
     await P.saveHistory(project, history);
     const images = userMsg.attachments.filter(a => /\.(png|jpe?g|webp|gif)$/i.test(a)).map(a => safeJoin(dir, a));
@@ -166,7 +176,7 @@ async function runJob(project, job, { body, settings, provider, providerId, assi
     if (controller.signal.aborted) throw new Error('aborted');
     const result = await provider.run({
       dir, prompt: fullPrompt, model: body.model, session: body.newSession ? null : history.sessions[providerId],
-      settings, images, onEvent, signal: controller.signal,
+      recap, settings, images, onEvent, signal: controller.signal,
     });
     if (result?.session) history.sessions[providerId] = result.session;
     if (result?.cost != null) assistant.cost = result.cost;

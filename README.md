@@ -36,7 +36,8 @@ Requisitos: Node 20+, git (para os checkpoints) e pelo menos um destes:
 - O guia da engine (`docs/WOMB_AI_GUIDE.md`) é copiado para o projeto como **CLAUDE.md** e **AGENTS.md**. O Claude Code e o
   Codex leem esse arquivo sozinhos. A OpenRouter recebe o guia como system prompt.
 - A conversa continua entre mensagens (`--resume` no Claude Code, `exec resume` no Codex, histórico de mensagens na OpenRouter).
-  Use **nova conversa** para zerar o contexto.
+  Use **nova conversa** para zerar o contexto. Se a conversa do Claude Code não existir neste computador (projeto vindo de
+  outra máquina), o WOMB abre uma nova sozinho e envia as últimas mensagens do histórico como contexto.
 - **Checkpoints:** cada resposta da IA vira um commit git no projeto. Em ⟲ Histórico você volta a qualquer ponto sem perder nada.
 - **Erros do jogo:** erros e logs do preview chegam ao console do editor. **🩺 Pedir pra IA corrigir** manda os erros para a IA.
 - **Exportar:** gera executáveis em `exports/<jogo>/` (detalhes abaixo).
